@@ -1,0 +1,36 @@
+# Headless demo of Multi-Cali Anything, layered on the image of the authors' Dockerfile.
+#
+#   1. docker build -t calibration:1.0 .
+#      (the authors' Dockerfile, unchanged. Its COLMAP and pixsfm steps use all cores; on a shared
+#      machine build a copy with "ninja -j3" and with '-j3' instead of '-j' in the setup.py of pixsfm.)
+#   2. docker build -f docker/Dockerfile.demo -t multicali:demo .
+#   3. python3 docker/fetch_multiface.py <data>       # 38 cameras x 8 frames, about 0.95 GB, CC BY-NC 4.0
+#   4. mkdir -p <out> && docker run --rm --gpus all --shm-size=8g --user "$(id -u):$(id -g)" \
+#        -v <data>:/data:ro -v <out>:/out multicali:demo
+#
+# The S2DNet link inside pixsfm (Dropbox) is dead: "File Deleted". The same file is fetched
+# here from a public Kaggle dataset and checked against its SHA-256.
+ARG BASE_IMAGE=calibration:1.0
+FROM ${BASE_IMAGE}
+
+ARG S2DNET_URL=https://www.kaggle.com/api/v1/datasets/download/alexanderveicht/imc-23-weigths/s2dnet_weights.pth
+ARG S2DNET_SHA256=9f0f5d6b4630f5f9516a1ebb24a39a64788625e64b3e87e93c90ac6360d6016d
+RUN set -e; \
+    d=/home/ubuntu/packages/pixel-perfect-sfm/pixsfm/features/models/checkpoints; \
+    mkdir -p "$d"; \
+    wget -q --tries=10 -O /opt/s2dnet.zip "${S2DNET_URL}"; \
+    python3 -m zipfile -e /opt/s2dnet.zip "$d"; \
+    rm /opt/s2dnet.zip; \
+    echo "${S2DNET_SHA256}  $d/s2dnet_weights.pth" | sha256sum -c -
+
+COPY src /opt/multicali/src
+RUN cmake -S /opt/multicali/src -B /opt/multicali/src/build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /opt/multicali/src/build -j2
+COPY script /opt/multicali/script
+COPY docker/run_demo.sh docker/evaluate.py /opt/multicali/docker/
+
+ENV HOME=/home/demo MPLCONFIGDIR=/home/demo/.config PYTHONUNBUFFERED=1 OMP_NUM_THREADS=3
+RUN useradd -m -d /home/demo demo && chmod -R a+rwX /home/demo && mkdir -p /out && chown demo /out
+WORKDIR /opt/multicali
+USER demo
+CMD ["bash", "docker/run_demo.sh"]
